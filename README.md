@@ -1,10 +1,10 @@
 Runs [LeGO-LOAM](https://github.com/RobustFieldAutonomyLab/LeGO-LOAM) (ROS1) inside a ROS Noetic Docker container on an Ubuntu 24.04 host, and evaluates it against KITTI ground truth
 
 
-- **KITTI Raw `2011_09_30_drive_0027`** (= KITTI Odometry sequence 07): working, evaluated.
-- **NUFR-M3F ISEC `4th_floor`** (Ouster OS-128): in progress.
+- **KITTI Raw `2011_09_30_drive_0027`** (= KITTI Odometry sequence 07)
+- **NUFR-M3F ISEC `4th_floor`** (Ouster OS-128)
 
-Data folders and all `.bag` files are git-ignored. KITTI data may not be redistributed, so download it yourself.
+Data folders and all `.bag` files are git-ignored. KITTI data cannot be redistributed (And they are gigabytes worth of data), so download it yourself.
 
 ## 1. Prerequisites
 
@@ -30,7 +30,7 @@ cd docker/kitti
 docker build -t lego-loam .
 ```
 
-The first build takes 15–30 minutes, most of it compiling GTSAM. Later rebuilds reuse the cache.
+The first build takes 15–30 minutes, most of it compiling GTSAM.
 
 
 ## 3. KITTI data
@@ -84,14 +84,14 @@ grep -n -E 'useCloudRing|N_SCAN|ang_res_y|ang_bottom|groundScanInd' \
 ```
 
 
-## 5. Convert KITTI to a rosbag (once)
+## 5. Convert KITTI to a rosbag
 
 ```bash
 cd /data
 kitti2bag -t 2011_09_30 -r 0027 raw_synced .
 ```
 
-Optional: keep only the lidar topic to save disk space:
+keep only the lidar topic to save disk space:
 
 ```bash
 rosbag filter kitti_2011_09_30_drive_0027_synced.bag kitti_07_lidar.bag \
