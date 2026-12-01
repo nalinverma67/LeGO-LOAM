@@ -1,0 +1,7 @@
+*.bag
+*.bag.active
+*.zip
+!results/**/*.zip
+*.pcd
+kitti/
+nufr/
