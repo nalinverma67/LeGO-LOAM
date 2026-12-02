@@ -182,3 +182,28 @@ rosbag play --clock -r 0.25 /data/exp_lidar_test.bag /ouster/points:=/velodyne_p
 The 95 s recording takes about 6–7 minutes at this rate.
 
 There is no ground truth, so check the map and trajectory as for NUFR. LeGO-LOAM assumes a level lidar mount, so a tilted or handheld payload can hurt its ground detection.
+
+
+### Why record only `/integrated_to_init` and `/aft_mapped_to_init`
+
+These are the trajectory outputs, which are what you evaluate. Most other LeGO-LOAM topics are point clouds used inside the pipeline or for RViz.
+
+LeGO-LOAM runs four nodes in a chain. Three of them publish a pose (`nav_msgs/Odometry`):
+
+| Topic | Node | Rate | What it is |
+|---|---|---|---|
+| `/laser_odom_to_init` | featureAssociation | 10 Hz | Scan-to-scan odometry only. Fast, but it drifts |
+| `/aft_mapped_to_init` | mapOptimization | ~2–5 Hz | Scan matched against the map, with loop closure. Most accurate, but slow |
+| `/integrated_to_init` | transformFusion | 10 Hz | Fast odometry corrected by the latest map pose. One accurate pose per scan |
+
+- **`/integrated_to_init` is the final answer.** It has one corrected pose per lidar scan. evo matches each estimated pose to the ground-truth pose with the closest timestamp, so this is the topic to evaluate.
+- **`/aft_mapped_to_init` is the mapping step's own output,** with no odometry mixed in. Compare it with `/integrated_to_init` to see what the fusion adds.
+- **They're small.** A pose message is a few hundred bytes, so a whole run is about 1 MB. One Ouster scan is about 6 MB, so recording clouds would add GBs per run. You can always regenerate them by replaying the bag.
+
+Optional extras for the `rosbag record` line:
+
+- `/laser_odom_to_init`: odometry only, to show how much drift the mapping step removes.
+- `/laser_cloud_surround`: the map near the robot, to view it later without rerunning. This one is large.
+- `/tf` isn't needed, because it carries the same poses.
+
+**Loop-closure caveat.** The recorded poses are what LeGO-LOAM published live. When it closes a loop, it corrects the map and the poses from then on. Poses that were already recorded are not changed. So the recording is the live trajectory, not the fully optimized final one. For KITTI seq 07 it was still within 0.8 m APE. To get the optimized trajectory you would have to change the code to save the keyframe poses on shutdown.
