@@ -2,7 +2,7 @@ Runs [LeGO-LOAM](https://github.com/RobustFieldAutonomyLab/LeGO-LOAM) (ROS1) ins
 
 
 - **KITTI Raw `2011_09_30_drive_0027`** (= KITTI Odometry sequence 07)
-- **NUFR-M3F ISEC `4th_floor`** (Ouster OS-128)
+<!--- **NUFR-M3F ISEC `4th_floor`** (Ouster OS-128) -->
 
 Data folders and all `.bag` files are git-ignored. KITTI data cannot be redistributed (And they are gigabytes worth of data), so download it yourself.
 
