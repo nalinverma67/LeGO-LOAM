@@ -162,12 +162,18 @@ sudo rm data/exp_lidar_test.bag
 docker build -t lego-loam docker/hunter_docker
 ```
 
-**Start the container** with `<DATA_DIR>` = `"$PWD/data"` and `<IMAGE>` = `lego-loam`. Then check that the payload settings were compiled in. Expect `N_SCAN = 128`, `Horizon_SCAN = 1024`, and then `1`:
+
+**Start the container** (from the repo root, after `xhost +local:docker`):
+
+```bash
+docker run -it --rm --name lego --net=host -e DISPLAY=$DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix -v "$PWD/data":/data -v "$PWD/scripts":/scripts lego-loam bash
+```
+
+Then check that the payload settings were compiled in. Expect `N_SCAN = 128`, `Horizon_SCAN = 1024`, and then `1`:
 
 ```bash
 grep -n "N_SCAN = \|Horizon_SCAN = " /catkin_ws/src/LeGO-LOAM/LeGO-LOAM/include/utility.h; grep -c "N_SCAN - 1 - laserCloudInRing" /catkin_ws/src/LeGO-LOAM/LeGO-LOAM/src/imageProjection.cpp
 ```
-
 
 **Run.** Start `roslaunch lego_loam run.launch` in Terminal 1. Then run these two commands, each in its own terminal and in this order:
 
