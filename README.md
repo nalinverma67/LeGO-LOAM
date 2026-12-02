@@ -129,3 +129,57 @@ Topics:
 
 - `/integrated_to_init`: fused odometry at 10 Hz, one pose per scan. Use this one for evaluation.
 - `/aft_mapped_to_init`: mapping output, about 3 Hz.
+
+
+
+
+
+
+
+
+
+
+
+
+
+## 3. Our payload (ROS 2 bag)
+
+The payload was recorded as a ROS 2 bag, and LeGO-LOAM only reads ROS 1 bags. `scripts/ros2_to_ros1_lidar.py` converts it and fixes three things on the way:
+
+| Problem in the raw bag | What the script does |
+|---|---|
+| ROS 2 format (mcap) | Writes a ROS 1 bag with only `/ouster/points` (BZ2-compressed, about 1.9 GB) |
+| Sensor in internal-clock mode: header stamps count from sensor boot (~2000 s) | Shifts all stamps by one constant so they match the recording time |
+| Points with no return are NaN, so every cloud has `is_dense = false`. LeGO-LOAM shuts down on that | Sets NaN points to 0,0,0 and `is_dense = true`. LeGO-LOAM drops zero-range points anyway |
+
+The payload Dockerfile also flips the ring order (`rowIdn = N_SCAN - 1 - ring`), because Ouster numbers ring 0 as the top beam and LeGO-LOAM expects ring 0 at the bottom.
+
+**Data.** Copy the ROS 2 bag folder (the one containing `metadata.yaml` and the `.mcap` files) to `data/payload2_20261201_1945_lidar/`.
+
+**Convert (once).** This runs on the host, in a throwaway Python container, so nothing gets installed:
+
+```bash
+docker run --rm -v "$PWD":/work -w /work python:3.12-slim sh -c "pip install -q --root-user-action=ignore rosbags==0.11.11 && python scripts/ros2_to_ros1_lidar.py data/payload2_20261201_1945_lidar data/exp_lidar_test.bag"
+```
+
+It should end with `done: 955 clouds`. The script refuses to overwrite an existing output. Docker creates files as root, so delete an old one with:
+
+```bash
+sudo rm data/exp_lidar_test.bag
+```
+
+**Build:**
+
+```bash
+docker build -t lego-loam docker/hunter_docker
+```
+
+**Start the container** with `<DATA_DIR>` = `"$PWD/data"` and `<IMAGE>` = `lego-loam`. Then check that the payload settings were compiled in. Expect `N_SCAN = 128`, `Horizon_SCAN = 1024`, and then `1`:
+
+```bash
+grep -n "N_SCAN = \|Horizon_SCAN = " /catkin_ws/src/LeGO-LOAM/LeGO-LOAM/include/utility.h; grep -c "N_SCAN - 1 - laserCloudInRing" /catkin_ws/src/LeGO-LOAM/LeGO-LOAM/src/imageProjection.cpp
+```
+
+**Run** with `<BAG>` = `exp_lidar_test.bag`, `<LIDAR_TOPIC>` = `/ouster/points`, `<RATE>` = `0.25`, `<RESULT>` = `result_payload`. The 95 s recording takes about 6–7 minutes.
+
+There is no ground truth, so check the map and trajectory as for NUFR. LeGO-LOAM assumes a level lidar mount, so a tilted or handheld payload can hurt its ground detection.
