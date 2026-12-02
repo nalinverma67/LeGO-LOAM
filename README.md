@@ -168,6 +168,17 @@ docker build -t lego-loam docker/hunter_docker
 grep -n "N_SCAN = \|Horizon_SCAN = " /catkin_ws/src/LeGO-LOAM/LeGO-LOAM/include/utility.h; grep -c "N_SCAN - 1 - laserCloudInRing" /catkin_ws/src/LeGO-LOAM/LeGO-LOAM/src/imageProjection.cpp
 ```
 
-**Run** with `<BAG>` = `exp_lidar_test.bag`, `<LIDAR_TOPIC>` = `/ouster/points`, `<RATE>` = `0.25`, `<RESULT>` = `result_payload`. The 95 s recording takes about 6–7 minutes.
+
+**Run.** Start `roslaunch lego_loam run.launch` in Terminal 1. Then run these two commands, each in its own terminal and in this order:
+
+```bash
+rosbag record -O /data/result_payload.bag /integrated_to_init /aft_mapped_to_init
+```
+
+```bash
+rosbag play --clock -r 0.25 /data/exp_lidar_test.bag /ouster/points:=/velodyne_points
+```
+
+The 95 s recording takes about 6–7 minutes at this rate.
 
 There is no ground truth, so check the map and trajectory as for NUFR. LeGO-LOAM assumes a level lidar mount, so a tilted or handheld payload can hurt its ground detection.
