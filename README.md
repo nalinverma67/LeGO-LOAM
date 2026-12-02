@@ -130,19 +130,7 @@ Topics:
 - `/integrated_to_init`: fused odometry at 10 Hz, one pose per scan. Use this one for evaluation.
 - `/aft_mapped_to_init`: mapping output, about 3 Hz.
 
-
-
-
-
-
-
-
-
-
-
-
-
-## 3. Our payload (ROS 2 bag)
+## Our payload (ROS 2 bag)
 
 The payload was recorded as a ROS 2 bag, and LeGO-LOAM only reads ROS 1 bags. `scripts/ros2_to_ros1_lidar.py` converts it and fixes three things on the way:
 
