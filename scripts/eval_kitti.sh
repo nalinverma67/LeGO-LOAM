@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # Score a LeGO-LOAM run on a KITTI sequence with evo (APE and RPE).
 #
-# Usage: eval_kitti.sh <result.bag|result.tum> <gt.tum> <out_dir> [topic]
+# Usage: eval_kitti.sh <result.bag> <gt.tum> <out_dir> [topic]
 #   result.bag  from: rosbag record -O result.bag /integrated_to_init /aft_mapped_to_init
-#   result.tum  or a LeGO-LOAM pose file in TUM format, e.g. trajectory_keyframes.tum
-#               (loop-closed keyframes saved on shutdown); topic is then ignored
 #   gt.tum      from: kitti_to_bag.py ... --poses NN.txt --gt gt_NN.tum
 #   topic       default /integrated_to_init
 #
@@ -17,7 +15,7 @@ GT=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 OUT=$3
 TOPIC=${4:-/integrated_to_init}
 DELTA=${RPE_DELTA:-100}   # RPE window in metres (override: RPE_DELTA=50 eval_kitti.sh ...)
-if [[ $RESULT == *.tum ]]; then NAME=$(basename "$RESULT" .tum); else NAME=$(basename "$TOPIC"); fi
+NAME=$(basename "$TOPIC")
 export MPLBACKEND=Agg
 # evo picks its plot backend from its own config, not MPLBACKEND; Agg = save files, no window
 evo_config set plot_backend Agg >/dev/null
@@ -26,11 +24,7 @@ mkdir -p "$OUT"
 cd "$OUT"
 rm -f ./*.tum ./*.zip ./*.pdf summary.txt   # evo stops on its "overwrite?" prompt otherwise
 
-if [[ $RESULT == *.tum ]]; then
-  [[ $RESULT -ef $NAME.tum ]] || cp "$RESULT" "$NAME.tum"
-else
-  evo_traj bag "$RESULT" "$TOPIC" --save_as_tum
-fi
+evo_traj bag "$RESULT" "$TOPIC" --save_as_tum
 # LeGO-LOAM's body frame is KITTI's camera frame turned 180 deg about z (x and y point the
 # other way). Turn the estimate's orientation back: q_fixed = q * Rz(180).
 awk '{printf "%s %s %s %s %.9f %.9f %.9f %.9f\n",$1,$2,$3,$4,$6,-$5,$8,-$7}' \
@@ -38,7 +32,7 @@ awk '{printf "%s %s %s %s %.9f %.9f %.9f %.9f\n",$1,$2,$3,$4,$6,-$5,$8,-$7}' \
 EST="${NAME}_fixed.tum"
 
 {
-  echo "== $RESULT  ($NAME)  vs  $GT"
+  echo "== $RESULT  topic $TOPIC  vs  $GT"
   evo_traj tum "$EST" --ref "$GT"
   echo; echo "== APE translation (m), SE(3) aligned"
   evo_ape tum "$GT" "$EST" --align -r trans_part --save_results ape_trans.zip \

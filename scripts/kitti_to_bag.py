@@ -2,15 +2,7 @@
 
 Replaces kitti2bag + rosbag filter: it reads the Velodyne .bin scans directly, so no
 images are copied, no ROS is needed and the pandas/numpy version clash cannot happen.
-Runs anywhere `pip install rosbags numpy` works (e.g. a python:3.12-slim container).
-
-The drive can be given three ways:
-  - an extracted folder           .../2011_10_03/2011_10_03_drive_0027_sync
-  - the downloaded zip            .../2011_10_03_drive_0027_sync.zip
-  - the zip's download URL        https://.../2011_10_03_drive_0027_sync.zip
-With a URL, only the velodyne_points entries are fetched (HTTP range requests), so the
-camera images (about half of a drive zip) are never downloaded and nothing but the bag
-is written to disk. Seq 00: 8.8 GB fetched instead of 18.3 GB.
+Runs anywhere `pip install rosbags numpy` works (the Mac, or a python:3.12-slim container).
 
 - Topic /velodyne_points (no remap needed), frame velodyne, fields x y z intensity
   (float32), one message per scan, header stamp = bag time = the scan's timestamp from
@@ -24,16 +16,10 @@ is written to disk. Seq 00: 8.8 GB fetched instead of 18.3 GB.
   x right, y down, z forward. eval_kitti.sh handles the axis difference to LeGO-LOAM.
 
 Usage:
-  python kitti_to_bag.py <drive> <out.bag> --seq 00 [--poses 00.txt --gt gt_00.tum]
-  python kitti_to_bag.py <drive> <out.bag> --first 0 --last 1100
+  python kitti_to_bag.py <drive_sync_dir> <out.bag> --seq 07 [--poses 07.txt --gt gt_07.tum]
+  python kitti_to_bag.py <drive_sync_dir> <out.bag> --first 0 --last 1100
 """
 import argparse
-import struct
-import time
-import urllib.request
-import zipfile
-import zlib
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -52,7 +38,7 @@ SEQUENCES = {
 }
 
 ap = argparse.ArgumentParser()
-ap.add_argument('drive', help='drive folder, drive zip, or the zip\'s https URL')
+ap.add_argument('drive', type=Path, help='e.g. .../2011_09_30/2011_09_30_drive_0027_sync')
 ap.add_argument('dst', type=Path)
 ap.add_argument('--seq', choices=sorted(SEQUENCES), help='odometry sequence number')
 ap.add_argument('--first', type=int)
@@ -62,96 +48,10 @@ ap.add_argument('--gt', type=Path, help='TUM file to write the ground truth to')
 ap.add_argument('--topic', default='/velodyne_points')
 args = ap.parse_args()
 
-
-def http_range(url, start, end, tries=5):
-    """Bytes start..end (inclusive) of url, retrying transient network errors."""
-    for k in range(tries):
-        try:
-            req = urllib.request.Request(url, headers={'Range': f'bytes={start}-{end}'})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                if r.status != 206:
-                    raise SystemExit(f'{url}: server ignored the Range header (HTTP {r.status})')
-                data = r.read()
-            if len(data) == end - start + 1:
-                return data
-        except (OSError, urllib.error.URLError) as e:
-            err = e
-        else:
-            err = f'short read ({len(data)} of {end - start + 1} bytes)'
-        time.sleep(2 ** k)
-    raise SystemExit(f'{url}: range {start}-{end} failed after {tries} tries: {err}')
-
-
-class HttpFile:
-    """Just enough of a seekable file for zipfile to read the central directory."""
-
-    def __init__(self, url):
-        self.url, self.pos = url, 0
-        with urllib.request.urlopen(urllib.request.Request(url, method='HEAD'), timeout=60) as r:
-            self.size = int(r.headers['Content-Length'])
-
-    def seekable(self):
-        return True
-
-    def tell(self):
-        return self.pos
-
-    def seek(self, off, whence=0):
-        self.pos = (off, self.pos + off, self.size + off)[whence]
-        return self.pos
-
-    def read(self, n=-1):
-        end = self.size if n is None or n < 0 else min(self.pos + n, self.size)
-        if end <= self.pos:
-            return b''
-        data = http_range(self.url, self.pos, end - 1)
-        self.pos = end
-        return data
-
-
-class Drive:
-    """Read files of a KITTI raw drive from a folder, a local zip or a zip URL."""
-
-    def __init__(self, src):
-        self.url = src if src.startswith(('http://', 'https://')) else None
-        path = Path(src)
-        if self.url or path.suffix == '.zip':
-            self.zip = zipfile.ZipFile(HttpFile(self.url) if self.url else path)
-            tops = {n.split('/')[1] for n in self.zip.namelist() if n.count('/') >= 2}
-            if len(tops) != 1:
-                raise SystemExit(f'{src}: expected one drive folder in the zip, found {sorted(tops)}')
-            self.name = tops.pop()
-            self.prefix = f'{self.name[:10]}/{self.name}/'
-        else:
-            if not path.is_dir():
-                raise SystemExit(f'{src}: not a folder, .zip or URL')
-            self.zip, self.name, self.root = None, path.name, path
-
-    def read(self, rel):
-        if self.zip is None:
-            return (self.root / rel).read_bytes()
-        info = self.zip.getinfo(self.prefix + rel)
-        if not self.url:
-            return self.zip.read(info)
-        # One request per file: local header (30 bytes + name + extra) followed by the data.
-        head = 30 + len(info.filename.encode()) + 1024
-        raw = http_range(self.url, info.header_offset, info.header_offset + head + info.compress_size - 1)
-        n_name, n_extra = struct.unpack('<HH', raw[26:30])
-        data = raw[30 + n_name + n_extra:30 + n_name + n_extra + info.compress_size]
-        if info.compress_type == zipfile.ZIP_DEFLATED:
-            data = zlib.decompress(data, -15)
-        elif info.compress_type != zipfile.ZIP_STORED:
-            raise SystemExit(f'{info.filename}: unsupported zip compression {info.compress_type}')
-        if zlib.crc32(data) != info.CRC:
-            raise SystemExit(f'{info.filename}: CRC mismatch, download corrupted')
-        return data
-
-
-src = Drive(args.drive)
 if args.seq:
     drive, first, last = SEQUENCES[args.seq]
-    if drive not in src.name:
-        raise SystemExit(f'sequence {args.seq} is {drive}, but the drive is {src.name}')
+    if drive not in args.drive.name:
+        raise SystemExit(f'sequence {args.seq} is {drive}, but the folder is {args.drive.name}')
 else:
     if args.first is None or args.last is None:
         raise SystemExit('give --seq, or both --first and --last')
@@ -161,6 +61,8 @@ if args.dst.exists():
 if bool(args.poses) != bool(args.gt):
     raise SystemExit('give --poses and --gt together')
 
+velo = args.drive / 'velodyne_points'
+
 
 def parse_stamp(line):
     """'2011-09-30 12:40:47.390116680' -> ns since epoch (KITTI gives nanoseconds)."""
@@ -169,7 +71,7 @@ def parse_stamp(line):
     return int(sec) * 1_000_000_000 + int(frac.ljust(9, '0')[:9])
 
 
-stamps = [parse_stamp(s) for s in src.read('velodyne_points/timestamps.txt').decode().splitlines() if s.strip()]
+stamps = [parse_stamp(s) for s in (velo / 'timestamps.txt').read_text().splitlines() if s.strip()]
 if last >= len(stamps):
     raise SystemExit(f'frame {last} requested but the drive has only {len(stamps)} scans')
 frames = range(first, last + 1)
@@ -182,36 +84,15 @@ PointField = ts.types['sensor_msgs/msg/PointField']
 FIELDS = [PointField(name=n, offset=4 * i, datatype=7, count=1)
           for i, n in enumerate(('x', 'y', 'z', 'intensity'))]
 
-
-
-def scans():
-    """Yield (frame, raw .bin bytes) in order; over a URL, keep a few requests in flight."""
-    def get(i):
-        return src.read(f'velodyne_points/data/{i:010d}.bin')
-    if not src.url:
-        yield from ((i, get(i)) for i in frames)
-        return
-    with ThreadPoolExecutor(8) as pool:
-        window = []
-        for i in frames:
-            window.append((i, pool.submit(get, i)))
-            if len(window) >= 16:
-                j, fut = window.pop(0)
-                yield j, fut.result()
-        for j, fut in window:
-            yield j, fut.result()
-
-
-for a, b in zip(frames[:-1], frames[1:]):
-    if stamps[b] <= stamps[a]:
-        raise SystemExit(f'timestamps not increasing at frame {b}')
-
-n_pts = 0
+prev, n_pts = None, 0
 with Writer(args.dst) as writer:
     conn = writer.add_connection(args.topic, Cloud.__msgtype__, typestore=ts)
-    for seq, (i, raw) in enumerate(scans()):
+    for seq, i in enumerate(frames):
         t = stamps[i]
-        pts = np.frombuffer(raw, dtype='<f4')  # x y z reflectance
+        if prev is not None and t <= prev:
+            raise SystemExit(f'timestamps not increasing at frame {i}')
+        prev = t
+        pts = np.fromfile(velo / 'data' / f'{i:010d}.bin', dtype='<f4')  # x y z reflectance
         n = pts.size // 4
         n_pts += n
         msg = Cloud(
