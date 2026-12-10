@@ -113,4 +113,3 @@ The remap is needed because LeGO-LOAM subscribes to `/velodyne_points`. `-r 0.25
 | `/integrated_to_init` | 10 Hz | Odometry corrected by the latest map pose, one pose per scan |
 | `/aft_mapped_to_init` | ~2–5 Hz | Scan-to-map pose with loop closure |
 
-Both are small (about 1 MB per run). Point clouds aren't recorded; replay the input bag to regenerate them.
