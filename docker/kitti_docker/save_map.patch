@@ -1,0 +1,107 @@
+--- a/src/mapOptmization.cpp	2026-12-07 23:42:27.660446943 -0500
++++ b/src/mapOptmization.cpp	2026-12-07 23:42:27.693217423 -0500
+@@ -32,6 +32,8 @@
+ //   T. Shan and B. Englot. LeGO-LOAM: Lightweight and Ground-Optimized Lidar Odometry and Mapping on Variable Terrain
+ //      IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS). October 2018.
+ #include "utility.h"
++#include <fstream>
++#include <iomanip>
+ 
+ #include <gtsam/geometry/Rot3.h>
+ #include <gtsam/geometry/Pose3.h>
+@@ -727,32 +729,78 @@
+             rate.sleep();
+             publishGlobalMap();
+         }
+-        // save final point cloud
+-        pcl::io::savePCDFileASCII(fileDirectory+"finalCloud.pcd", *globalMapKeyFramesDS);
++        saveMapAndTrajectory();
++    }
+ 
+-        string cornerMapString = "/tmp/cornerMap.pcd";
+-        string surfaceMapString = "/tmp/surfaceMap.pcd";
+-        string trajectoryString = "/tmp/trajectory.pcd";
++    // Shutdown save (patched for this repo). Upstream saved finalCloud only if RViz had
++    // subscribed to /laser_cloud_surround (and then only 500 m around the last pose); with
++    // no subscriber the cloud was empty, PCL threw, and the node aborted before saving the
++    // rest. This applies any pending loop closure, builds every cloud from all keyframes,
++    // skips empty clouds, and also writes the optimized keyframe poses as TUM.
++    void savePCDIfNotEmpty(const string& name, const pcl::PointCloud<PointType>::Ptr& cloud){
++        if (cloud->empty()){
++            ROS_WARN("not saving %s: cloud is empty", name.c_str());
++            return;
++        }
++        try {
++            pcl::io::savePCDFileASCII(fileDirectory + name, *cloud);
++            ROS_INFO("saved %s%s (%zu points)", fileDirectory.c_str(), name.c_str(), cloud->size());
++        } catch (const std::exception& e) {
++            ROS_ERROR("saving %s%s failed: %s", fileDirectory.c_str(), name.c_str(), e.what());
++        }
++    }
++
++    void saveMapAndTrajectory(){
++        std::lock_guard<std::mutex> lock(mtx);
++
++        if (aLoopIsClosed == true && !cloudKeyPoses3D->points.empty()){
++            isamCurrentEstimate = isam->calculateEstimate();
++            correctPoses();
++        }
+ 
+         pcl::PointCloud<PointType>::Ptr cornerMapCloud(new pcl::PointCloud<PointType>());
+         pcl::PointCloud<PointType>::Ptr cornerMapCloudDS(new pcl::PointCloud<PointType>());
+         pcl::PointCloud<PointType>::Ptr surfaceMapCloud(new pcl::PointCloud<PointType>());
+         pcl::PointCloud<PointType>::Ptr surfaceMapCloudDS(new pcl::PointCloud<PointType>());
+-        
+-        for(int i = 0; i < cornerCloudKeyFrames.size(); i++) {
++        pcl::PointCloud<PointType>::Ptr finalCloud(new pcl::PointCloud<PointType>());
++        pcl::PointCloud<PointType>::Ptr finalCloudDS(new pcl::PointCloud<PointType>());
++
++        for(int i = 0; i < (int)cornerCloudKeyFrames.size(); i++) {
+             *cornerMapCloud  += *transformPointCloud(cornerCloudKeyFrames[i],   &cloudKeyPoses6D->points[i]);
+-    	    *surfaceMapCloud += *transformPointCloud(surfCloudKeyFrames[i],     &cloudKeyPoses6D->points[i]);
+-    	    *surfaceMapCloud += *transformPointCloud(outlierCloudKeyFrames[i],  &cloudKeyPoses6D->points[i]);
++            *surfaceMapCloud += *transformPointCloud(surfCloudKeyFrames[i],     &cloudKeyPoses6D->points[i]);
++            *surfaceMapCloud += *transformPointCloud(outlierCloudKeyFrames[i],  &cloudKeyPoses6D->points[i]);
+         }
++        *finalCloud += *cornerMapCloud;
++        *finalCloud += *surfaceMapCloud;
+ 
+-        downSizeFilterCorner.setInputCloud(cornerMapCloud);
+-        downSizeFilterCorner.filter(*cornerMapCloudDS);
+-        downSizeFilterSurf.setInputCloud(surfaceMapCloud);
+-        downSizeFilterSurf.filter(*surfaceMapCloudDS);
+-
+-        pcl::io::savePCDFileASCII(fileDirectory+"cornerMap.pcd", *cornerMapCloudDS);
+-        pcl::io::savePCDFileASCII(fileDirectory+"surfaceMap.pcd", *surfaceMapCloudDS);
+-        pcl::io::savePCDFileASCII(fileDirectory+"trajectory.pcd", *cloudKeyPoses3D);
++        if (!cornerMapCloud->empty()){
++            downSizeFilterCorner.setInputCloud(cornerMapCloud);
++            downSizeFilterCorner.filter(*cornerMapCloudDS);
++        }
++        if (!surfaceMapCloud->empty()){
++            downSizeFilterSurf.setInputCloud(surfaceMapCloud);
++            downSizeFilterSurf.filter(*surfaceMapCloudDS);
++        }
++        if (!finalCloud->empty()){
++            downSizeFilterGlobalMapKeyFrames.setInputCloud(finalCloud);
++            downSizeFilterGlobalMapKeyFrames.filter(*finalCloudDS);
++        }
++
++        savePCDIfNotEmpty("finalCloud.pcd", finalCloudDS);
++        savePCDIfNotEmpty("cornerMap.pcd", cornerMapCloudDS);
++        savePCDIfNotEmpty("surfaceMap.pcd", surfaceMapCloudDS);
++        savePCDIfNotEmpty("trajectory.pcd", cloudKeyPoses3D);
++
++        // Same frame and quaternion convention as /aft_mapped_to_init (see publishTF).
++        std::ofstream tum(fileDirectory + "trajectory_keyframes.tum");
++        tum << std::fixed;
++        for (const auto& p : cloudKeyPoses6D->points){
++            geometry_msgs::Quaternion q = tf::createQuaternionMsgFromRollPitchYaw(p.yaw, -p.roll, -p.pitch);
++            tum << std::setprecision(9) << p.time << ' ' << p.x << ' ' << p.y << ' ' << p.z << ' '
++                << -q.y << ' ' << -q.z << ' ' << q.x << ' ' << q.w << '\n';
++        }
++        ROS_INFO("saved %strajectory_keyframes.tum (%zu loop-closed keyframe poses)",
++                 fileDirectory.c_str(), cloudKeyPoses6D->points.size());
+     }
+ 
+     void publishGlobalMap(){
