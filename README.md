@@ -1,215 +1,116 @@
-Runs [LeGO-LOAM](https://github.com/RobustFieldAutonomyLab/LeGO-LOAM) (ROS1) inside a ROS Noetic Docker container on an Ubuntu 24.04 host, and evaluates it against KITTI ground truth
+Runs [LeGO-LOAM](https://github.com/RobustFieldAutonomyLab/LeGO-LOAM) (ROS 1 Noetic) in Docker on three datasets:
 
+- **KITTI Odometry seq 00** (Velodyne HDL-64E): `data/kitti00/kitti_00.bag`
+- **NUFR-M3F ISEC 4th floor** (Ouster OS-128): `data/nufr/nufr_isec4.bag`
+- **Robot lab** (Ouster OS-1-128): `data/robot_lab/robot_lab.bag`
 
-- **KITTI Raw `2011_09_30_drive_0027`** (= KITTI Odometry sequence 07)
-<!--- **NUFR-M3F ISEC `4th_floor`** (Ouster OS-128) -->
+`data/` and all `.bag` files are git-ignored. The bags are lidar-only ROS 1 bags (made with the scripts in `scripts/`).
 
-Data folders and all `.bag` files are git-ignored. KITTI data cannot be redistributed (And they are gigabytes worth of data), so download it yourself.
+## Common steps
 
-## 1. Prerequisites
-
-Install Docker Engine on Ubuntu (official apt repository), then allow running it without `sudo`:
-
-```bash
-sudo usermod -aG docker $USER
-```
-
-Log out and back in, then check:
-
-```bash
-docker run hello-world
-```
-
-Give the VM at least 8 GB RAM for the GTSAM build. Bags are large, so plan on 20+ GB of free disk.
-
-
-## 2. Build the image
-
-```bash
-cd docker/kitti
-docker build -t lego-loam .
-```
-
-The first build takes 15–30 minutes, most of it compiling GTSAM.
-
-
-## 3. KITTI data
-
-From the KITTI Raw page (Residential category), download for drive `2011_09_30_drive_0027`:
-
-- `2011_09_30_drive_0027_sync.zip` (synced+rectified)
-- `2011_09_30_calib.zip`
-
-From the KITTI Odometry page, download `data_odometry_poses.zip` (ground truth). Seq 07 = this drive, frames 0–1100.
-
-Required layout. Ubuntu's archive tool nests each zip in its own folder, so move things to match:
-
-```
-kitti/2011_09_30/
-    calib_cam_to_cam.txt
-    calib_imu_to_velo.txt
-    calib_velo_to_cam.txt
-    2011_09_30_drive_0027_sync/
-        velodyne_points/ ...
-```
-
-
-
-## 4. Start the container
+Allow the container to open RViz on the host display (once per login):
 
 ```bash
 xhost +local:docker
 ```
 
+Run everything below from the repo root. Each dataset uses the same three terminals:
+
+1. **Terminal 1**: start the container, then `roslaunch lego_loam run.launch`. This starts LeGO-LOAM and opens RViz.
+2. **Terminal 2**: `docker exec -it lego bash`, then start `rosbag record` (before playback).
+3. **Terminal 3**: `docker exec -it lego bash`, then `rosbag play`.
+
+`--clock` is required on `rosbag play`, because the launch file sets `use_sim_time`. Stop the recording (Ctrl-C) after `rosbag play` prints `Done.`. `--rm` deletes the container on exit; only the mounted `data/` folder persists.
+
+## KITTI seq 00
+
+Build (the first build takes 15–30 minutes, mostly GTSAM):
+
 ```bash
-docker run -it --rm --name lego --net=host \
-  -e DISPLAY=$DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix \
-  -v "$PWD/kitti":/data -v "$PWD/scripts":/scripts \
-  lego-loam bash
+docker build -t lego-loam-kitti docker/kitti_docker
 ```
 
-Run this from the repo root. `--rm` deletes the container on exit. Only the mounted folders persist.
-
-Open more shells in the same container with:
+Start the container (Terminal 1):
 
 ```bash
-docker exec -it lego bash
-```
-
-Check the sensor settings that were compiled in:
-
-```bash
-grep -n -E 'useCloudRing|N_SCAN|ang_res_y|ang_bottom|groundScanInd' \
-  /catkin_ws/src/LeGO-LOAM/LeGO-LOAM/include/utility.h
-```
-
-
-## 5. Convert KITTI to a rosbag
-
-```bash
-cd /data
-kitti2bag -t 2011_09_30 -r 0027 raw_synced .
-```
-
-keep only the lidar topic to save disk space:
-
-```bash
-rosbag filter kitti_2011_09_30_drive_0027_synced.bag kitti_07_lidar.bag \
-  "topic == '/kitti/velo/pointcloud'"
-```
-
-## 6. Run LeGO-LOAM
-
-Terminal 1, which also opens RViz:
-
-```bash
+docker run -it --rm --name lego --net=host -e DISPLAY=$DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix \
+  -v "$PWD/data":/data -v "$PWD/scripts":/scripts lego-loam-kitti bash
 roslaunch lego_loam run.launch
 ```
 
-Terminal 3 (start before playback):
+Record (Terminal 2), then play (Terminal 3):
 
 ```bash
-rosbag record -O /data/result.bag /integrated_to_init /aft_mapped_to_init
-```
-
-Terminal 2:
-
-```bash
-rosbag play --clock -r 0.5 /data/kitti_07_lidar.bag /kitti/velo/pointcloud:=/velodyne_points
-```
-
-- `--clock` is required, because the launch file sets `use_sim_time`.
-- The remap is required, because LeGO-LOAM subscribes to `/velodyne_points`.
-- `-r 0.5` keeps the VM from dropping frames.
-- Don't publish KITTI's IMU. The 10 Hz OXTS data hurts more than it helps.
-
-Stop the recording only after `rosbag play` prints `Done.`. A full run gives about 1104 poses.
-
-Topics:
-
-- `/integrated_to_init`: fused odometry at 10 Hz, one pose per scan. Use this one for evaluation.
-- `/aft_mapped_to_init`: mapping output, about 3 Hz.
-
-## Our payload (ROS 2 bag)
-
-The payload was recorded as a ROS 2 bag, and LeGO-LOAM only reads ROS 1 bags. `scripts/ros2_to_ros1_lidar.py` converts it and fixes three things on the way:
-
-| Problem in the raw bag | What the script does |
-|---|---|
-| ROS 2 format (mcap) | Writes a ROS 1 bag with only `/ouster/points` (BZ2-compressed, about 1.9 GB) |
-| Sensor in internal-clock mode: header stamps count from sensor boot (~2000 s) | Shifts all stamps by one constant so they match the recording time |
-| Points with no return are NaN, so every cloud has `is_dense = false`. LeGO-LOAM shuts down on that | Sets NaN points to 0,0,0 and `is_dense = true`. LeGO-LOAM drops zero-range points anyway |
-
-The payload Dockerfile also flips the ring order (`rowIdn = N_SCAN - 1 - ring`), because Ouster numbers ring 0 as the top beam and LeGO-LOAM expects ring 0 at the bottom.
-
-**Data.** Copy the ROS 2 bag folder (the one containing `metadata.yaml` and the `.mcap` files) to `data/payload2_20261201_1945_lidar/`.
-
-**Convert (once).** This runs on the host, in a throwaway Python container, so nothing gets installed:
-
-```bash
-docker run --rm -v "$PWD":/work -w /work python:3.12-slim sh -c "pip install -q --root-user-action=ignore rosbags==0.11.11 && python scripts/ros2_to_ros1_lidar.py data/payload2_20261201_1945_lidar data/exp_lidar_test.bag"
-```
-
-It should end with `done: 955 clouds`. The script refuses to overwrite an existing output. Docker creates files as root, so delete an old one with:
-
-```bash
-sudo rm data/exp_lidar_test.bag
-```
-
-**Build:**
-
-```bash
-docker build -t lego-loam docker/hunter_docker
-```
-
-
-**Start the container** (from the repo root, after `xhost +local:docker`):
-
-```bash
-docker run -it --rm --name lego --net=host -e DISPLAY=$DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix -v "$PWD/data":/data -v "$PWD/scripts":/scripts lego-loam bash
-```
-
-Then check that the payload settings were compiled in. Expect `N_SCAN = 128`, `Horizon_SCAN = 1024`, and then `1`:
-
-```bash
-grep -n "N_SCAN = \|Horizon_SCAN = " /catkin_ws/src/LeGO-LOAM/LeGO-LOAM/include/utility.h; grep -c "N_SCAN - 1 - laserCloudInRing" /catkin_ws/src/LeGO-LOAM/LeGO-LOAM/src/imageProjection.cpp
-```
-
-**Run.** Start `roslaunch lego_loam run.launch` in Terminal 1. Then run these two commands, each in its own terminal and in this order:
-
-```bash
-rosbag record -O /data/result_payload.bag /integrated_to_init /aft_mapped_to_init
+rosbag record -O /data/kitti00/result_kitti00.bag /integrated_to_init /aft_mapped_to_init
 ```
 
 ```bash
-rosbag play --clock -r 0.25 /data/exp_lidar_test.bag /ouster/points:=/velodyne_points
+rosbag play --clock /data/kitti00/kitti_00.bag
 ```
 
-The 95 s recording takes about 6–7 minutes at this rate.
+After playback, `rosnode kill /mapOptmization` saves the map and the loop-closed keyframe poses (`finalCloud.pcd`, `trajectory_keyframes.tum`, ...) to `/data/`.
 
-There is no ground truth, so check the map and trajectory as for NUFR. LeGO-LOAM assumes a level lidar mount, so a tilted or handheld payload can hurt its ground detection.
+## NUFR
 
+Build:
 
-### Why record only `/integrated_to_init` and `/aft_mapped_to_init`
+```bash
+docker build -t lego-loam-nufr docker/kitti_docker --build-arg N_SCAN=128 \
+    --build-arg HORIZON_SCAN=1024 --build-arg ANG_RES_Y=0.331 --build-arg ANG_BOTTOM=20.7 \
+    --build-arg GROUND_SCAN_IND=60 --build-arg USE_CLOUD_RING=true
+```
 
-These are the trajectory outputs, which are what you evaluate. Most other LeGO-LOAM topics are point clouds used inside the pipeline or for RViz.
+Start the container (Terminal 1):
 
-LeGO-LOAM runs four nodes in a chain. Three of them publish a pose (`nav_msgs/Odometry`):
+```bash
+docker run -it --rm --name lego --net=host -e DISPLAY=$DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix \
+  -v "$PWD/data":/data -v "$PWD/scripts":/scripts lego-loam-nufr bash
+roslaunch lego_loam run.launch
+```
 
-| Topic | Node | Rate | What it is |
-|---|---|---|---|
-| `/laser_odom_to_init` | featureAssociation | 10 Hz | Scan-to-scan odometry only. Fast, but it drifts |
-| `/aft_mapped_to_init` | mapOptimization | ~2–5 Hz | Scan matched against the map, with loop closure. Most accurate, but slow |
-| `/integrated_to_init` | transformFusion | 10 Hz | Fast odometry corrected by the latest map pose. One accurate pose per scan |
+Record (Terminal 2), then play (Terminal 3):
 
-- **`/integrated_to_init` is the final answer.** It has one corrected pose per lidar scan. evo matches each estimated pose to the ground-truth pose with the closest timestamp, so this is the topic to evaluate.
-- **`/aft_mapped_to_init` is the mapping step's own output,** with no odometry mixed in. Compare it with `/integrated_to_init` to see what the fusion adds.
-- **They're small.** A pose message is a few hundred bytes, so a whole run is about 1 MB. One Ouster scan is about 6 MB, so recording clouds would add GBs per run. You can always regenerate them by replaying the bag.
+```bash
+rosbag record -O /data/nufr/result_nufr4.bag /integrated_to_init /aft_mapped_to_init
+```
 
-Optional extras for the `rosbag record` line:
+```bash
+rosbag play --clock /data/nufr/nufr_isec4.bag
+```
 
-- `/laser_odom_to_init`: odometry only, to show how much drift the mapping step removes.
-- `/laser_cloud_surround`: the map near the robot, to view it later without rerunning. This one is large.
-- `/tf` isn't needed, because it carries the same poses.
+## Robot lab
 
-**Loop-closure caveat.** The recorded poses are what LeGO-LOAM published live. When it closes a loop, it corrects the map and the poses from then on. Poses that were already recorded are not changed. So the recording is the live trajectory, not the fully optimized final one. For KITTI seq 07 it was still within 0.8 m APE. To get the optimized trajectory you would have to change the code to save the keyframe poses on shutdown.
+Build:
+
+```bash
+docker build -t lego-loam-hunter docker/hunter_docker
+```
+
+Start the container (Terminal 1):
+
+```bash
+docker run -it --rm --name lego --net=host -e DISPLAY=$DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix \
+  -v "$PWD/data":/data -v "$PWD/scripts":/scripts lego-loam-hunter bash
+roslaunch lego_loam run.launch
+```
+
+Record (Terminal 2), then play (Terminal 3):
+
+```bash
+rosbag record -O /data/robot_lab/result_robot_lab.bag /integrated_to_init /aft_mapped_to_init
+```
+
+```bash
+rosbag play --clock -r 0.25 /data/robot_lab/robot_lab.bag /ouster/points:=/velodyne_points
+```
+
+The remap is needed because LeGO-LOAM subscribes to `/velodyne_points`. `-r 0.25` keeps the 128-beam clouds from dropping frames.
+
+## Recorded topics
+
+| Topic | Rate | What it is |
+|---|---|---|
+| `/integrated_to_init` | 10 Hz | Odometry corrected by the latest map pose, one pose per scan |
+| `/aft_mapped_to_init` | ~2–5 Hz | Scan-to-map pose with loop closure |
+
+Both are small (about 1 MB per run). Point clouds aren't recorded; replay the input bag to regenerate them.
