@@ -122,4 +122,4 @@ The remap is needed because LeGO-LOAM subscribes to `/velodyne_points`. `-r 0.25
 
 - **LeGO-LOAM**: T. Shan and B. Englot, "LeGO-LOAM: Lightweight and Ground-Optimized Lidar Odometry and Mapping on Variable Terrain," IROS 2018. Code: [github.com/RobustFieldAutonomyLab/LeGO-LOAM](https://github.com/RobustFieldAutonomyLab/LeGO-LOAM)
 - **KITTI dataset**: A. Geiger, P. Lenz, C. Stiller and R. Urtasun, "Vision meets Robotics: The KITTI Dataset," IJRR 2013. [cvlibs.net/datasets/kitti](https://www.cvlibs.net/datasets/kitti/)
-- **NUFR-M3F dataset**: <!-- TODO: add citation and link -->
+- **NUFR-M3F dataset**: [https://github.com/neufieldrobotics/NUFR-M3F]
