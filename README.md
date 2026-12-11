@@ -3,7 +3,6 @@
 ## Google Drive with Datasets/Screenshots
 [https://drive.google.com/drive/folders/1Kq7GKIwrvAKOxP_Tiu7FPgIP1NJqezgO?usp=sharing]
 
-
 Runs [LeGO-LOAM](https://github.com/RobustFieldAutonomyLab/LeGO-LOAM) (ROS 1 Noetic) in Docker on three datasets:
 
 - **KITTI Odometry seq 00** (Velodyne HDL-64E): `data/kitti00/kitti_00.bag`
@@ -119,3 +118,8 @@ The remap is needed because LeGO-LOAM subscribes to `/velodyne_points`. `-r 0.25
 | `/integrated_to_init` | 10 Hz | Odometry corrected by the latest map pose, one pose per scan |
 | `/aft_mapped_to_init` | ~2–5 Hz | Scan-to-map pose with loop closure |
 
+## Credits
+
+- **LeGO-LOAM**: T. Shan and B. Englot, "LeGO-LOAM: Lightweight and Ground-Optimized Lidar Odometry and Mapping on Variable Terrain," IROS 2018. Code: [github.com/RobustFieldAutonomyLab/LeGO-LOAM](https://github.com/RobustFieldAutonomyLab/LeGO-LOAM)
+- **KITTI dataset**: A. Geiger, P. Lenz, C. Stiller and R. Urtasun, "Vision meets Robotics: The KITTI Dataset," IJRR 2013. [cvlibs.net/datasets/kitti](https://www.cvlibs.net/datasets/kitti/)
+- **NUFR-M3F dataset**: <!-- TODO: add citation and link -->
