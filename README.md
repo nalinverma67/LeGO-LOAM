@@ -1,5 +1,8 @@
 # Final Project ~ Nalin Verma, Andrew Hine, Andrew Johnson, Giovanni Leone
 
+## Slide Deck Link 
+[https://northeastern-my.sharepoint.com/:p:/r/personal/leone_gio_northeastern_edu/Documents/Final%20Presentation%20-%20LeGOLOAM.pptx?d=w4f3c3e4f91d94b4495c1f07abef5a542&csf=1&web=1&e=50Oweb]
+
 ## Google Drive with Datasets/Screenshots
 [https://drive.google.com/drive/folders/1Kq7GKIwrvAKOxP_Tiu7FPgIP1NJqezgO?usp=sharing]
 
